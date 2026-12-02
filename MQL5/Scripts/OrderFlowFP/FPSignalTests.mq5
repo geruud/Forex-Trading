@@ -10,7 +10,6 @@
 #property strict
 
 #include <OrderFlowFP\Trade\FPRisk.mqh>
-#include <OrderFlowFP\FPDeltaDiv.mqh>
 
 int g_pass = 0;
 int g_fail = 0;
@@ -570,60 +569,6 @@ void TestRiskPause(void)
 }
 
 //+------------------------------------------------------------------+
-//| Single-bar delta divergence (FPDeltaDiv.mqh, display study)       |
-//| Fixture = the 5 bars of the Trader Dale "Delta Divergence" short: |
-//| bar 2 pushes up (+109), bar 3 makes the new high with delta -87,  |
-//| bar 4 closes below bar 3's low (-244), bar 5 (-63).               |
-//+------------------------------------------------------------------+
-void DDSet(FPDDBar &b, const double h, const double l, const double c, const double d, const double v)
-{
-   b.ok = true; b.high = h; b.low = l; b.close = c; b.delta = d; b.volume = v;
-}
-
-void TestDeltaDiv(void)
-{
-   FPDDBar b[];
-   ArrayResize(b, 5);
-   DDSet(b[0], 100.0, 90.0, 98.0, 30.0, 900.0);
-   DDSet(b[1], 104.0, 97.0, 103.0, 109.0, 1300.0);
-   DDSet(b[2], 112.0, 101.0, 101.5, -87.0, 1227.0);    // new high, negative delta (7.1 % of volume)
-   DDSet(b[3], 106.0, 98.0, 99.0, -244.0, 1100.0);     // closes below bar 2's low 101 -> confirmation
-   DDSet(b[4], 102.0, 96.0, 97.0, -63.0, 800.0);
-   int ci = -1;
-   Check("DD.video.bear", FPDeltaDivDetect(b, 5, 2, 2, 5.0, 3, ci) == -1);
-   Check("DD.video.bear.confirmedByNextBar", ci == 3);
-   Check("DD.video.bar2.positiveDelta.none", FPDeltaDivDetect(b, 5, 1, 1, 5.0, 3, ci) == 0);
-   Check("DD.lookbackNotAvailable.none", FPDeltaDivDetect(b, 5, 2, 3, 5.0, 3, ci) == 0);
-   Check("DD.minPct.filtersSmallDelta", FPDeltaDivDetect(b, 5, 2, 2, 10.0, 3, ci) == 0);
-   Check("DD.noConfirmWindow", FPDeltaDivDetect(b, 5, 2, 2, 5.0, 0, ci) == -1 && ci == -1);
-   //--- unconfirmed while bar 3 has not closed yet (only bars up to idx known)
-   Check("DD.unconfirmedAtBarClose", FPDeltaDivDetect(b, 3, 2, 2, 5.0, 3, ci) == -1 && ci == -1);
-   //--- positive delta at the new high = healthy push, no divergence
-   b[2].delta = 87.0;
-   Check("DD.newHigh.positiveDelta.none", FPDeltaDivDetect(b, 5, 2, 2, 5.0, 3, ci) == 0);
-   b[2].delta = -87.0;
-   //--- equal high is not a NEW high
-   b[2].high = 104.0;
-   Check("DD.equalHigh.none", FPDeltaDivDetect(b, 5, 2, 2, 5.0, 3, ci) == 0);
-   b[2].high = 112.0;
-   //--- gap bar inside the lookback window
-   b[1].ok = false;
-   Check("DD.gapInWindow.none", FPDeltaDivDetect(b, 5, 2, 2, 5.0, 3, ci) == 0);
-   b[1].ok = true;
-   //--- bullish mirror: new low with positive delta, next bar closes above its high
-   FPDDBar u[];
-   ArrayResize(u, 4);
-   DDSet(u[0], 110.0, 100.0, 101.0, -40.0, 800.0);
-   DDSet(u[1], 104.0, 96.0, 97.0, -120.0, 900.0);
-   DDSet(u[2], 99.0, 88.0, 98.0, 90.0, 1000.0);
-   DDSet(u[3], 105.0, 97.0, 104.0, 150.0, 900.0);
-   Check("DD.bull", FPDeltaDivDetect(u, 4, 2, 2, 5.0, 3, ci) == 1 && ci == 3);
-   //--- outside bar: delta sign picks the failed side
-   DDSet(u[2], 112.0, 88.0, 95.0, -90.0, 1000.0);
-   Check("DD.outsideBar.negativeDelta.bear", FPDeltaDivDetect(u, 4, 2, 2, 5.0, 3, ci) == -1);
-}
-
-//+------------------------------------------------------------------+
 void OnStart()
 {
    FPSignalConfig cfg;
@@ -636,7 +581,6 @@ void OnStart()
    TestZones(cfg);
    TestAsOfAndRetest();
    TestDivergence();
-   TestDeltaDiv();
    TestPlacebo(cfg);
    TestFilters();
    TestStaleness();

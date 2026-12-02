@@ -57,34 +57,6 @@ Side panels hide automatically when the chart is narrower than 1500 px × UI sca
 | SUPPLY & DEMAND ZONES | Up to 4 pivot zones (strength 8, volume filter). They flip role on a close beyond the far edge and turn grey once their middle is touched. |
 | MINI SESSION CHART | Show or hide the mini chart. |
 
-## Delta divergence markup
-
-Draws the order-flow read from Trader Dale's short *"Order Flow: Delta Divergence Explained"* on the footprint, the way a trader marks it by hand:
-
-- **Bearish:** a closed bar prints a **new high** above the previous `InpDDLookback` bars but its **delta is negative**: sellers won the bar that made the high.
-- **Bullish:** a closed bar prints a **new low** below the previous bars but its **delta is positive**.
-
-For each divergence (newest first, at most `InpDDMaxMarks`):
-
-1. an arrow along the push into the new extreme;
-2. a box around the divergence bar;
-3. an ellipse around the bar and its delta, with the label `BEAR DELTA DIV` / `BULL DELTA DIV`;
-4. the bar delta circled in the bear or bull colour (it is drawn even when DELTA BARS is off);
-5. once **confirmed**, a follow-through arrow to the confirming close. "Confirmed" means a later bar (within `InpDDConfirmBars`) closes beyond the divergence bar's opposite extreme: below its low (bearish) or above its high (bullish). Unconfirmed marks are drawn dimmed, with no follow-through arrow.
-
-| Input | Default | Meaning |
-|---|---|---|
-| `InpShowDeltaDiv` | true | Markup on at start (key **D** toggles it) |
-| `InpDDLookback` | 3 | The extreme must exceed this many previous bars |
-| `InpDDMinDeltaPct` | 5 | Minimum \|delta\| as a % of the bar volume (0 = any) |
-| `InpDDConfirmBars` | 3 | Bars searched for confirmation (0 = off) |
-| `InpDDOnlyConfirmed` | false | Hide unconfirmed divergences |
-| `InpDDShowArrows` | true | Draw the push and follow-through arrows |
-| `InpDDMaxMarks` | 6 | Maximum marks on screen |
-| `InpAlertDeltaDiv` | false | Alert when a bar closes as a divergence (no confirmation needed) |
-
-This is a display study. It is **not** the EA's `DIV` setup, which is pivot- and CVD-based (`FPSignals.mqh` §4.3). The detector is `Include/OrderFlowFP/FPDeltaDiv.mqh`; its tests are `TestDeltaDiv` in `FPSignalTests.mq5`, built on the five bars from the video.
-
 ## Mouse and keyboard
 
 - **Wheel** over the footprint: zoom the row height.
@@ -94,7 +66,6 @@ This is a display study. It is **not** the EA's `DIV` setup, which is pivot- and
 - **← / →**: one bar older / newer.
 - **↑ / ↓**: move 80 px.
 - **+ / −**: zoom.
-- **D**: delta divergence markup on/off.
 - **T**: next of the 16 bull/bear colour themes.
 - **L**: switch Dark / Light panels.
 

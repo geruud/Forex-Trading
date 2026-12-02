@@ -14,7 +14,6 @@
 
 #include "FPLayout.mqh"
 #include "FPTrades.mqh"
-#include "../FPDeltaDiv.mqh"
 
 struct FPSDZone
 {
@@ -41,8 +40,6 @@ private:
    FPSDZone          m_sd[];
    int               m_nSD;
    datetime          m_sdBar;
-   //--- delta divergence scratch (closed bars, oldest first)
-   FPDDBar           m_dd[];
 
 public:
                      CFPRenderer(void) : m_ctx(NULL), m_tr(NULL), m_nVis(0), m_rowPx(16), m_midY(0), m_plotBottom(0), m_rTop(0), m_rBot(0), m_nSD(0), m_sdBar(0) {}
@@ -185,8 +182,6 @@ public:
       DrawCells();
       if(c.view.deltaOn)
          DrawDeltaBars();
-      if(c.view.ddOn)
-         DrawDeltaDiv();
       if(c.set.showSessionPOC)
          DrawSessionPOC();
       if(c.set.showTrades)
@@ -502,148 +497,6 @@ public:
          c.cv.RoundBox(x, y, w, h, c.Px(3), c.pal.bg);
          c.cv.RoundFrame(x, y, w, h, c.Px(3), col);
          c.cv.Txt(c.fTable, x + w / 2, y + h / 2, c.SVol(b.delta), col, TA_CENTER | TA_VCENTER);
-        }
-     }
-
-   //=================================================================
-   //  DELTA DIVERGENCE markup (FPDeltaDiv.mqh), drawn like a trader's
-   //  pen: arrow along the push into the new extreme, box around the
-   //  divergence bar, ellipse around bar + its delta, the delta circled
-   //  in the bar colour, then an arrow along the follow-through once a
-   //  later bar closes beyond the divergence bar's opposite extreme.
-   //=================================================================
-   void              DrawDeltaDiv(void)
-     {
-      CFPContext *c = m_ctx;
-      if(m_nVis <= 0)
-         return;
-      int lb = MathMax(1, c.set.ddLookback);
-      int hiSh = m_visShift[m_nVis - 1] + lb;          // oldest shift needed
-      int maxSh = c.engine.Total() - 1;
-      if(hiSh > maxSh)
-         hiSh = maxSh;
-      if(hiSh < 1)
-         return;
-      int n = hiSh;                                     // shifts hiSh..1 -> index 0..n-1
-      ArrayResize(m_dd, n);
-      for(int sh = hiSh; sh >= 1; sh--)
-        {
-         int i = hiSh - sh;
-         CFPBar *b = c.engine.At(sh);
-         m_dd[i].ok = (b != NULL && b.state == 0 && b.rows > 0 && b.closed);
-         if(!m_dd[i].ok)
-           {
-            m_dd[i].high = m_dd[i].low = m_dd[i].close = m_dd[i].delta = m_dd[i].volume = 0.0;
-            continue;
-           }
-         m_dd[i].high = b.high;
-         m_dd[i].low = b.low;
-         m_dd[i].close = b.close;
-         m_dd[i].delta = b.delta;
-         m_dd[i].volume = b.volume;
-        }
-      int clipW = c.lay.scale.x - c.lay.plot.x, clipH = m_plotBottom - c.lay.plot.y + 1;
-      if(clipW <= 0 || clipH <= 0)
-         return;
-      c.cv.SetClip(c.lay.plot.x, c.lay.plot.y, clipW, clipH);
-      int marks = 0, maxMarks = MathMax(1, c.set.ddMaxMarks);
-      for(int v = 0; v < m_nVis && marks < maxMarks; v++)
-        {
-         int sh = m_visShift[v];
-         if(sh < 1 || sh > hiSh)
-            continue;
-         int idx = hiSh - sh, ci = -1;
-         int dir = FPDeltaDivDetect(m_dd, n, idx, lb, c.set.ddMinPct, c.set.ddConfirmBars, ci);
-         if(dir == 0 || (c.set.ddOnlyConfirmed && ci < 0))
-            continue;
-         DrawOneDeltaDiv(sh, dir, (ci >= 0) ? hiSh - ci : -1, lb);
-         marks++;
-        }
-      c.cv.ClearClip();
-     }
-
-   void              DrawOneDeltaDiv(const int sh, const int dir, const int confSh, const int lb)
-     {
-      CFPContext *c = m_ctx;
-      CFPBar *b = c.engine.At(sh);
-      if(b == NULL)
-         return;
-      bool conf = (confSh >= 1);
-      uint ink = conf ? c.pal.text : FPBlend(c.pal.bg, c.pal.text, 0.55);
-      uint acc = (dir < 0) ? c.pal.bear : c.pal.bull;
-      double pen = MathMax(1.5, (double)c.Px(2));
-      int cx = ColMid(sh);
-      int topY = RowTop(b.rowLow + b.rows - 1), botY = RowBot(b.rowLow);
-      //--- 1) box around the divergence bar
-      double xL = ColLeft(sh) - c.Px(3), xR = ColRight(sh) + c.Px(3);
-      double yT = topY - c.Px(3), yB = botY + c.Px(3);
-      c.cv.ThickLineAA(xL, yT, xR, yT, pen, ink);
-      c.cv.ThickLineAA(xR, yT, xR, yB, pen, ink);
-      c.cv.ThickLineAA(xR, yB, xL, yB, pen, ink);
-      c.cv.ThickLineAA(xL, yB, xL, yT, pen, ink);
-      //--- 2) the bar delta, circled (drawn here when DELTA BARS is off)
-      int yD = botY + c.Px(5), hD = c.Px(16);
-      double yDc = yD + hD / 2.0;
-      string ds = c.SVol(b.delta);
-      if(!c.view.deltaOn && yDc > c.lay.plot.y && yDc < m_plotBottom)
-         c.cv.Txt(c.fUIB, cx, (int)yDc, ds, acc, TA_CENTER | TA_VCENTER);
-      double tw = StringLen(ds) * c.cv.CharW(c.fUIB);
-      double drx = MathMax(tw / 2.0 + c.Px(8), (c.view.deltaOn ? c.lay.barW / 2.0 + c.Px(2) : 0.0));
-      c.cv.EllipseRingAA(cx, yDc, drx, hD / 2.0 + c.Px(4), pen, acc);
-      //--- 3) ellipse around bar + delta (must contain the box corners)
-      double top = yT, bot = yDc + hD / 2.0 + c.Px(4);
-      double a = (xR - xL) / 2.0, hb = (bot - top) / 2.0;
-      double ecy = (top + bot) / 2.0;
-      double ry = hb * 1.10 + c.Px(10);
-      double q = 1.0 - (hb * hb) / (ry * ry);
-      double rx = a / MathSqrt(MathMax(0.05, q)) + c.Px(4);
-      rx = MathMin(rx, a * 2.4);
-      c.cv.EllipseRingAA(cx, ecy, rx, ry, pen, ink);
-      //--- label
-      int ly = (int)MathRound(ecy - ry) - c.Px(3);
-      if(ly - c.Px(12) > c.lay.plot.y && ly < m_plotBottom)
-         c.cv.Txt(c.fUIB, cx, ly, (dir < 0) ? "BEAR DELTA DIV" : "BULL DELTA DIV", conf ? acc : ink, TA_CENTER | TA_BOTTOM);
-      if(!c.set.ddShowArrows)
-         return;
-      //--- 4) arrow along the push into the new extreme: from the opposite
-      //       extreme of the lookback window to the bar's broken extreme
-      int exSh = -1;
-      double exP = (dir < 0) ? DBL_MAX : -DBL_MAX;
-      for(int k = sh + 1; k <= sh + lb; k++)
-        {
-         CFPBar *p = c.engine.At(k);
-         if(p == NULL || p.state != 0 || p.rows <= 0)
-            continue;
-         if(dir < 0 && p.low < exP)
-           {
-            exP = p.low;
-            exSh = k;
-           }
-         if(dir > 0 && p.high > exP)
-           {
-            exP = p.high;
-            exSh = k;
-           }
-        }
-      double head = c.Px(11);
-      if(exSh > 0)
-        {
-         CFPBar *p = c.engine.At(exSh);
-         double sx = ColMid(exSh), sy = (dir < 0) ? RowMid(p.rowLow) : RowMid(p.rowLow + p.rows - 1);
-         double ex = xL - c.Px(7), ey = (dir < 0) ? yT + m_rowPx : yB - m_rowPx;
-         if(MathAbs(ex - sx) + MathAbs(ey - sy) > c.Px(20))
-            c.cv.PenArrowAA(sx, sy, ex, ey, pen, head, ink);
-        }
-      //--- 5) follow-through arrow to the confirming close
-      if(conf)
-        {
-         CFPBar *f = c.engine.At(confSh);
-         if(f != NULL && f.state == 0)
-           {
-            double sx = xR + c.Px(4), sy = (dir < 0) ? (topY + botY) / 2.0 + m_rowPx : (topY + botY) / 2.0 - m_rowPx;
-            double ex = ColMid(confSh), ey = YPrice(f.close) + ((dir < 0) ? c.Px(10) : -c.Px(10));
-            c.cv.PenArrowAA(sx, sy, ex, ey, pen, head, acc);
-           }
         }
      }
 
