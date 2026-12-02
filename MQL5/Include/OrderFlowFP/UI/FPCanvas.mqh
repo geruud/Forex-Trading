@@ -24,9 +24,16 @@ private:
    int               m_fCharH[FPC_MAX_FONTS];
    int               m_nFonts;
    int               m_curFont;
+   //--- optional clip rectangle for BlendPixel (the AA primitives); off = whole canvas
+   bool              m_clipOn;
+   int               m_cx0, m_cy0, m_cx1, m_cy1;
 
 public:
-                     CFPCanvas(void) : m_nFonts(0), m_curFont(-1) {}
+                     CFPCanvas(void) : m_nFonts(0), m_curFont(-1), m_clipOn(false), m_cx0(0), m_cy0(0), m_cx1(0), m_cy1(0) {}
+
+   //--- clip (inclusive edges) for the anti-aliased primitives
+   void              SetClip(const int x, const int y, const int w, const int h) { m_clipOn = true; m_cx0 = x; m_cy0 = y; m_cx1 = x + w - 1; m_cy1 = y + h - 1; }
+   void              ClearClip(void) { m_clipOn = false; }
 
    //--- fonts ----------------------------------------------------------
    void              ResetFonts(void) { m_nFonts = 0; m_curFont = -1; }
@@ -153,6 +160,8 @@ public:
    void              BlendPixel(const int x, const int y, const uint c, const double a)
      {
       if(x < 0 || y < 0 || x >= m_width || y >= m_height)
+         return;
+      if(m_clipOn && (x < m_cx0 || y < m_cy0 || x > m_cx1 || y > m_cy1))
          return;
       int i = y * m_width + x;
       m_pixels[i] = FPBlend(m_pixels[i], c, a);
@@ -301,6 +310,58 @@ public:
                continue;
             BlendPixel(xx, yy, c, (a >= 1.0) ? 1.0 : a);
            }
+     }
+   //--- anti-aliased ellipse outline (rx, ry radii; width = stroke px).
+   //    Distance to the curve ~ (f - 1) / |grad f| with f = |(x/rx, y/ry)|.
+   void              EllipseRingAA(const double cx, const double cy, const double rx, const double ry, const double width, const uint c)
+     {
+      if(rx < 1.0 || ry < 1.0)
+         return;
+      double hw = width / 2.0;
+      int x0 = (int)MathFloor(cx - rx - width - 1), x1 = (int)MathCeil(cx + rx + width + 1);
+      int y0 = (int)MathFloor(cy - ry - width - 1), y1 = (int)MathCeil(cy + ry + width + 1);
+      if(m_clipOn)
+        {
+         x0 = MathMax(x0, m_cx0); x1 = MathMin(x1, m_cx1);
+         y0 = MathMax(y0, m_cy0); y1 = MathMin(y1, m_cy1);
+        }
+      double irx2 = 1.0 / (rx * rx), iry2 = 1.0 / (ry * ry);
+      for(int yy = y0; yy <= y1; yy++)
+        {
+         double dy = yy - cy;
+         for(int xx = x0; xx <= x1; xx++)
+           {
+            double dx = xx - cx;
+            double f = MathSqrt(dx * dx * irx2 + dy * dy * iry2);
+            if(f <= 0.0)
+               continue;
+            double gx = dx * irx2 / f, gy = dy * iry2 / f;
+            double g = MathSqrt(gx * gx + gy * gy);
+            if(g <= 0.0)
+               continue;
+            double d = MathAbs(f - 1.0) / g;
+            double a = hw + 0.5 - d;
+            if(a <= 0.0)
+               continue;
+            BlendPixel(xx, yy, c, (a >= 1.0) ? 1.0 : a);
+           }
+        }
+     }
+   //--- "pen" arrow: thick AA shaft from (x1,y1) to (x2,y2) + open head at (x2,y2)
+   void              PenArrowAA(const double x1, const double y1, const double x2, const double y2, const double width, const double head, const uint c)
+     {
+      ThickLineAA(x1, y1, x2, y2, width, c);
+      double vx = x2 - x1, vy = y2 - y1;
+      double len = MathSqrt(vx * vx + vy * vy);
+      if(len < 1.0)
+         return;
+      vx /= len;
+      vy /= len;
+      const double ca = 0.8660254, sa = 0.5;   // +-30 degrees
+      double ax = -vx * ca + vy * sa, ay = -vy * ca - vx * sa;
+      double bx = -vx * ca - vy * sa, by = -vy * ca + vx * sa;
+      ThickLineAA(x2, y2, x2 + ax * head, y2 + ay * head, width, c);
+      ThickLineAA(x2, y2, x2 + bx * head, y2 + by * head, width, c);
      }
 };
 

@@ -60,6 +60,11 @@ struct FPUISettings
    bool     showStackZones;
    int      stackZoneBars;
    bool     showFilledZones;
+   //--- delta divergence markup (FPDeltaDiv.mqh)
+   bool     showDeltaDiv;
+   int      ddLookback, ddConfirmBars, ddMaxMarks;
+   double   ddMinPct;
+   bool     ddOnlyConfirmed, ddShowArrows;
    //--- display
    int      style;
    int      panelTheme, colorTheme;
@@ -109,6 +114,7 @@ struct FPView
    bool     centred;       // first centring done
    bool     sideOn, sideForced;
    bool     miniOn, deltaOn, barVPOn, sdOn, tabsOn, tableOn;
+   bool     ddOn;          // delta divergence markup (key D)
    int      panelTheme, colorTheme;
 };
 

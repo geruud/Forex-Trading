@@ -63,6 +63,14 @@ input int                 InpStackMinRows       = 3;                // Stacked i
 input bool                InpShowStackZones     = true;             // Show stacked-imbalance zones
 input int                 InpStackZoneBars      = 20;               // Zone length, bars
 input bool                InpShowFilledZones    = false;            // Show filled zones (faint)
+input group "Delta divergence (key D toggles)"
+input bool                InpShowDeltaDiv       = true;             // Mark delta divergences (new high & negative delta / new low & positive delta)
+input int                 InpDDLookback         = 3;                // New extreme vs previous N bars
+input double              InpDDMinDeltaPct      = 5;                // Min |delta| as % of bar volume (0 = any)
+input int                 InpDDConfirmBars      = 3;                // Confirmation: close beyond opposite extreme within N bars (0 = off)
+input bool                InpDDOnlyConfirmed    = false;            // Draw confirmed divergences only
+input bool                InpDDShowArrows       = true;             // Draw the push / follow-through arrows
+input int                 InpDDMaxMarks         = 6;                // Max marks on screen (newest first)
 input group "Display"
 input ENUM_FP_STYLE       InpStyle              = FP_STYLE_MINIMALIST; // Footprint style
 input ENUM_FP_PANEL_THEME InpPanelTheme         = FP_PANEL_DARK;    // Panel theme
@@ -123,6 +131,7 @@ input group "Alerts"
 input bool                InpAlertStack         = false;            // Alert: stacked imbalance on close
 input double              InpAlertDeltaAbove    = 0;                // Alert: bar delta >= value (0 = off)
 input double              InpAlertDeltaBelow    = 0;                // Alert: bar delta <= -|value| (0 = off)
+input bool                InpAlertDeltaDiv      = false;            // Alert: delta divergence on close
 input bool                InpAlertPopup         = true;             // Alert popup (else log + sound)
 input string              InpAlertSound         = "alert.wav";      // Alert sound file
 input group "Trades"
@@ -223,6 +232,13 @@ void FillSettings(FPUISettings &s)
    s.showStackZones = InpShowStackZones;
    s.stackZoneBars = MathMax(1, InpStackZoneBars);
    s.showFilledZones = InpShowFilledZones;
+   s.showDeltaDiv = InpShowDeltaDiv;
+   s.ddLookback = MathMax(1, MathMin(50, InpDDLookback));
+   s.ddMinPct = MathMax(0.0, InpDDMinDeltaPct);
+   s.ddConfirmBars = MathMax(0, MathMin(50, InpDDConfirmBars));
+   s.ddOnlyConfirmed = InpDDOnlyConfirmed;
+   s.ddShowArrows = InpDDShowArrows;
+   s.ddMaxMarks = MathMax(1, MathMin(50, InpDDMaxMarks));
    s.style = (int)InpStyle;
    s.panelTheme = (int)InpPanelTheme;
    s.colorTheme = (int)InpColorTheme;
@@ -490,9 +506,32 @@ void Fire(const string msg)
      }
 }
 
+//--- delta divergence of the just-closed bar t (no confirmation needed for the alert)
+int DeltaDivAtClosed(const datetime t)
+{
+   int sh = g_ctx.ShiftOfTime(t);
+   int lb = g_ctx.set.ddLookback;
+   if(sh < 1 || sh + lb > g_engine.Total() - 1)
+      return 0;
+   FPDDBar w[];
+   ArrayResize(w, lb + 1);
+   for(int i = 0; i <= lb; i++)
+     {
+      CFPBar *b = g_engine.At(sh + lb - i);
+      w[i].ok = (b != NULL && b.state == 0 && b.rows > 0);
+      w[i].high = w[i].ok ? b.high : 0.0;
+      w[i].low = w[i].ok ? b.low : 0.0;
+      w[i].close = w[i].ok ? b.close : 0.0;
+      w[i].delta = w[i].ok ? b.delta : 0.0;
+      w[i].volume = w[i].ok ? b.volume : 0.0;
+     }
+   int ci = -1;
+   return FPDeltaDivDetect(w, lb + 1, lb, lb, g_ctx.set.ddMinPct, 0, ci);
+}
+
 void BarAlerts(const datetime t)
 {
-   if(!InpAlertStack && InpAlertDeltaAbove <= 0.0 && InpAlertDeltaBelow == 0.0)
+   if(!InpAlertStack && !InpAlertDeltaDiv && InpAlertDeltaAbove <= 0.0 && InpAlertDeltaBelow == 0.0)
       return;
    if((long)TimeTradeServer() - ((long)t + PeriodSeconds()) > 2L * PeriodSeconds())
       return;   // stale (e.g. after a reconnect): never alert from history
@@ -519,6 +558,13 @@ void BarAlerts(const datetime t)
             Fire(head + "Stacked imbalance, " + hm + " candle: " + ((z[i].dir > 0) ? "STACKED BUYERS " : "STACKED SELLERS ") +
                  IntegerToString(z[i].rowsCount) + " rows " + DoubleToString(z[i].priceLow, _Digits) + "-" + DoubleToString(z[i].priceHigh, _Digits));
            }
+     }
+   if(InpAlertDeltaDiv)
+     {
+      int dir = DeltaDivAtClosed(t);
+      if(dir != 0)
+         Fire(head + ((dir < 0) ? "BEARISH delta divergence (new high, negative delta), " : "BULLISH delta divergence (new low, positive delta), ") +
+              hm + " candle: delta " + g_ctx.SVol(b.delta));
      }
    if(InpAlertDeltaAbove > 0.0 && b.delta >= InpAlertDeltaAbove)
       Fire(head + "Delta above " + DoubleToString(InpAlertDeltaAbove, 0) + ", " + hm + " candle: delta " + g_ctx.SVol(b.delta));
@@ -949,6 +995,7 @@ int OnInit(void)
    g_ctx.view.sideForced = false;
    g_ctx.view.miniOn = g_ctx.set.showMini;
    g_ctx.view.deltaOn = g_ctx.set.showDeltaBars;
+   g_ctx.view.ddOn = g_ctx.set.showDeltaDiv;
    g_ctx.view.barVPOn = g_ctx.set.showBarVP;
    g_ctx.view.sdOn = g_ctx.set.showSD;
    g_ctx.view.tabsOn = true;
@@ -1181,6 +1228,10 @@ void HandleKey(const int key)
             g_ctx.view.colorTheme = (g_ctx.view.colorTheme + 1) % FP_COLOR_THEMES;
             BuildPalette();
             Print("OrderFlowFP UI: theme ", CFPTheme::AccentName(g_ctx.view.colorTheme), (g_ctx.view.panelTheme == FP_PANEL_LIGHT) ? " / Light" : " / Dark");
+            break;
+         case 68:   // D: delta divergence markup on/off
+            g_ctx.view.ddOn = !g_ctx.view.ddOn;
+            Print("OrderFlowFP UI: delta divergence markup ", g_ctx.view.ddOn ? "ON" : "OFF");
             break;
          case 76:   // L: Dark <-> Light
             g_ctx.view.panelTheme = (g_ctx.view.panelTheme == FP_PANEL_LIGHT) ? FP_PANEL_DARK : FP_PANEL_LIGHT;
